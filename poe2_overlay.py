@@ -105,6 +105,18 @@ LEAVE_TICK = [4, 9, 11, 17, 18, 22]
 
 def left_zone_rewards(prev, new):
     return [i for i in LEAVE_TICK if prev in REWARDS[i][1] and new not in REWARDS[i][1]]
+# ": Name (Class) is now level N" (anchored, so chat can't fake it). Party members' level-ups are logged too.
+LEVEL_RE = re.compile(NPC + r": (\S+) \(([^)]+)\) is now level (\d+)")
+
+
+def character(chars):
+    """Your character = the name with the most level-ups this run (solo: only you). shortcut: a full-campaign
+    party can make this pick a party member; the log has no line that names the local player."""
+    if not chars:
+        return None
+    return max(chars.items(), key=lambda kv: (kv[1][0], kv[1][2]))[0]
+
+
 ASC_RE = re.compile(NPC + r"Successfully allocated passive skill id: (Ascendancy\w+)")
 
 
@@ -178,17 +190,20 @@ class Overlay:
         root.configure(bg="#111")
         root.geometry(on_screen(state.get("pos", "+20+120")))
 
+        self.char_lbl = tk.Label(root, text="", fg="#e8c766", bg="#2a2a2a", font=("Segoe UI", 9, "bold"),
+                                 padx=4, anchor="w")
+        self.char_lbl.pack(fill="x")
         # yellow "do this here" line, shown above the zone bar only in a zone with a reward left
         self.alert = tk.Label(root, text="", fg="#111", bg="#fc3", font=("Segoe UI", 9), padx=4,
                               anchor="w", justify="left", wraplength=340)
         bar = tk.Frame(root, bg="#4b2a6b")
         self.bar = bar
-        bar.pack(fill="x")
+        bar.pack(fill="x", after=self.char_lbl)
         self.zone_lbl = tk.Label(bar, text="Zone: ?", fg="#eee", bg="#4b2a6b", font=("Segoe UI", 9))
         self.zone_lbl.pack(side="left", padx=4)
         tk.Button(bar, text="x", command=self.quit, bg="#4b2a6b", fg="#f99", activebackground="#4b2a6b", bd=0,
                   font=("Segoe UI", 9), pady=0).pack(side="right")
-        for w in (bar, self.zone_lbl):  # drag the window by its title bar
+        for w in (self.char_lbl, bar, self.zone_lbl):  # drag the window by its title bar
             w.bind("<Button-1>", lambda e: setattr(self, "_drag", (e.x_root - root.winfo_x(), e.y_root - root.winfo_y())))
             w.bind("<B1-Motion>", lambda e: root.geometry(f"+{e.x_root - self._drag[0]}+{e.y_root - self._drag[1]}"))
 
@@ -239,12 +254,14 @@ class Overlay:
         # replay starts from the zone you were in when the offset was saved, so a reward right after isn't lost
         zone = self.zone if live else self.state.get("zone")
         asc = set(self.state.get("asc", []))
+        chars = self.state.setdefault("chars", {})
         for raw in lines:
             line = raw.decode("utf-8", "replace")
             z = parse_zone(line)
             if z:
                 if z == NEW_CHAR_ZONE and zone not in NEXT_TO_NEW_CHAR_ZONE:  # new character: fresh list
                     asc.clear()
+                    chars.clear()
                     self.visited.clear()
                     for v in self.vars:
                         v.set(False)
@@ -256,12 +273,17 @@ class Overlay:
                     self.show(beep=True)
                 zone = z
                 self.visited.add(z)
+            m = LEVEL_RE.search(line)
+            if m:
+                n = chars.get(m.group(1), [0, "", 0])
+                chars[m.group(1)] = [n[0] + 1, m.group(2), int(m.group(3))]
             for i in rewards_in_line(line, zone, self.done, asc):
                 if not self.vars[i].get():
                     self.vars[i].set(True)
         self.state["asc"] = sorted(asc)
         self.state["visited"] = sorted(self.visited)
         self.state["zone"] = zone
+        self.char_lbl.config(text=character(chars) or "?")
         if lines:
             self.state["offset"] = self.f.tell()
             save_state(self.state)
@@ -381,6 +403,11 @@ def selftest():
     assert parse_zone("2026/12/17 10:00:00 1 a [INFO Client 4] #Troll: You have entered The Riverbank.") is None
     assert rewards_in_line(p + "#x: [SCENE] Set Source [The Titan Grotto]", "The Titan Grotto", {}, a) == []
     assert on_screen("+20+120") == "+20+120" and on_screen("+99999+99999") == "+20+120" and on_screen("junk") == "+20+120"
+    lv = p + ": IZI (Knight) is now level 5"
+    assert LEVEL_RE.search(lv).groups() == ("IZI", "Knight", "5")
+    assert not LEVEL_RE.search(p + "#Troll: IZI (Knight) is now level 99")
+    assert character({"IZI": [9, "Knight", 38], "Pal": [2, "Witch", 12]}) == "IZI"
+    assert character({}) is None
     print("selftest ok")
 
 
