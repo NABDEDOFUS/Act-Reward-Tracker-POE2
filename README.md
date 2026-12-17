@@ -1,4 +1,4 @@
-# Act Reward Tracker POE2
+﻿# Act Reward Tracker POE2
 
 A small always-on-top overlay for **Path of Exile 2 (1.0)** that tracks the campaign's permanent rewards (passive points, Spirit, resistances, life/mana, charm slot, Ascendancy trials) across Acts 1–6, and tells you where to go next.
 
@@ -6,7 +6,7 @@ It only **reads the game's log file** (`logs\Client.txt`). It never touches game
 
 ## Download
 
-Get `Act Reward Tracker POE2.exe` from the [Releases](../../releases) page and run it. No install needed.
+Get `Act.Reward.Tracker.POE2.exe` from the [Releases](../../releases) page and run it. No install needed.
 
 Windows may show a SmartScreen warning because the exe is not code-signed: click **More info → Run anyway**.
 
