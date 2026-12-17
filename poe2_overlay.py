@@ -162,6 +162,19 @@ def on_screen(pos):
     return "+20+120"
 
 
+def no_keyboard_focus(root):
+    """Clicks never make the overlay the active window, so your keys keep going to the game.
+    WS_EX_NOACTIVATE: mouse works, focus never moves here. WS_EX_TOOLWINDOW: no taskbar / Alt+Tab entry."""
+    try:
+        import ctypes
+        root.update_idletasks()
+        u = ctypes.windll.user32
+        hwnd = u.GetParent(root.winfo_id()) or root.winfo_id()
+        u.SetWindowLongW(hwnd, -20, u.GetWindowLongW(hwnd, -20) | 0x08000000 | 0x00000080)
+    except (AttributeError, OSError):
+        pass  # not Windows: nothing to do
+
+
 def load_state():
     try:
         with open(STATE, encoding="utf-8-sig") as f:
@@ -189,6 +202,7 @@ class Overlay:
         root.attributes("-topmost", True, "-alpha", 0.85)
         root.configure(bg="#111")
         root.geometry(on_screen(state.get("pos", "+20+120")))
+        no_keyboard_focus(root)
 
         self.char_row = tk.Frame(root, bg="#2a2a2a")  # character name + close button
         self.char_row.pack(fill="x")
@@ -196,7 +210,7 @@ class Overlay:
                                  padx=4, anchor="w")
         self.char_lbl.pack(side="left")
         tk.Button(self.char_row, text="x", command=self.quit, bg="#2a2a2a", fg="#f99", activebackground="#2a2a2a",
-                  bd=0, font=("Segoe UI", 9), pady=0).pack(side="right")
+                  bd=0, font=("Segoe UI", 9), pady=0, takefocus=0).pack(side="right")
         # yellow "do this here" line, shown above the zone bar only in a zone with a reward left
         self.alert = tk.Label(root, text="", fg="#111", bg="#fc3", font=("Segoe UI", 9), padx=4,
                               anchor="w", justify="left", wraplength=340)
@@ -213,12 +227,12 @@ class Overlay:
                                  anchor="w", justify="left", wraplength=340)
         self.next_lbl.pack(fill="x", after=bar)
         self.listf = tk.Frame(root, bg="#111")
-        self.done_btn = tk.Button(self.listf, command=self.toggle_done, anchor="w", bd=0, bg="#1d3320",
+        self.done_btn = tk.Button(self.listf, command=self.toggle_done, takefocus=0, anchor="w", bd=0, bg="#1d3320",
                                   fg="#6d6", activebackground="#1d3320", font=("Segoe UI", 9, "bold"), padx=4)
         self.done_btn.pack(fill="x")
         self.done_f = tk.Frame(self.listf, bg="#111")  # ticked items, hidden behind the Done bar
         self.todo_f = tk.Frame(self.listf, bg="#111")
-        self.up_btn = tk.Button(self.listf, command=self.toggle_up, anchor="w", bd=0, bg="#3a1a1a",
+        self.up_btn = tk.Button(self.listf, command=self.toggle_up, takefocus=0, anchor="w", bd=0, bg="#3a1a1a",
                                 fg="#f66", activebackground="#3a1a1a", font=("Segoe UI", 9, "bold"), padx=4)
         self.up_f = tk.Frame(self.listf, bg="#111")  # zones not reached yet, hidden behind the Upcoming bar
         self.zone = None
