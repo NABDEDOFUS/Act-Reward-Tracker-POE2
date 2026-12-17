@@ -190,20 +190,22 @@ class Overlay:
         root.configure(bg="#111")
         root.geometry(on_screen(state.get("pos", "+20+120")))
 
-        self.char_lbl = tk.Label(root, text="", fg="#e8c766", bg="#2a2a2a", font=("Segoe UI", 9, "bold"),
+        self.char_row = tk.Frame(root, bg="#2a2a2a")  # character name + close button
+        self.char_row.pack(fill="x")
+        self.char_lbl = tk.Label(self.char_row, text="", fg="#e8c766", bg="#2a2a2a", font=("Segoe UI", 9, "bold"),
                                  padx=4, anchor="w")
-        self.char_lbl.pack(fill="x")
+        self.char_lbl.pack(side="left")
+        tk.Button(self.char_row, text="x", command=self.quit, bg="#2a2a2a", fg="#f99", activebackground="#2a2a2a",
+                  bd=0, font=("Segoe UI", 9), pady=0).pack(side="right")
         # yellow "do this here" line, shown above the zone bar only in a zone with a reward left
         self.alert = tk.Label(root, text="", fg="#111", bg="#fc3", font=("Segoe UI", 9), padx=4,
                               anchor="w", justify="left", wraplength=340)
         bar = tk.Frame(root, bg="#4b2a6b")
         self.bar = bar
-        bar.pack(fill="x", after=self.char_lbl)
+        bar.pack(fill="x", after=self.char_row)
         self.zone_lbl = tk.Label(bar, text="Zone: ?", fg="#eee", bg="#4b2a6b", font=("Segoe UI", 9))
         self.zone_lbl.pack(side="left", padx=4)
-        tk.Button(bar, text="x", command=self.quit, bg="#4b2a6b", fg="#f99", activebackground="#4b2a6b", bd=0,
-                  font=("Segoe UI", 9), pady=0).pack(side="right")
-        for w in (self.char_lbl, bar, self.zone_lbl):  # drag the window by its title bar
+        for w in (self.char_row, self.char_lbl, bar, self.zone_lbl):  # drag the window by its title bar
             w.bind("<Button-1>", lambda e: setattr(self, "_drag", (e.x_root - root.winfo_x(), e.y_root - root.winfo_y())))
             w.bind("<B1-Motion>", lambda e: root.geometry(f"+{e.x_root - self._drag[0]}+{e.y_root - self._drag[1]}"))
 
