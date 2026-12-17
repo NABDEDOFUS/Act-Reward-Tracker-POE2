@@ -1,0 +1,5 @@
+dist/
+build/
+*.spec
+__pycache__/
+poe2_overlay_state.json
