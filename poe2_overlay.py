@@ -40,7 +40,8 @@ REWARDS = [
     (6, ["Ziggurat Refuge"], "After The Beast: talk to Doryani, use book", "+2 passives"),
 ]
 
-ZONE_RE = re.compile(r"\[SCENE\] Set Source \[(.+?)\]|You have entered (.+?)\.\s*$")
+# anchored to "[INFO Client N] " so chat (which has a sender after "] ") can't fake a zone change or a reset
+ZONE_RE = re.compile(r"\[INFO Client \d+\] (?:\[SCENE\] Set Source \[(.+?)\]|: You have entered (.+?)\.\s*$)")
 # %APPDATA% so progress survives: a one-file exe runs from a temp folder that is wiped on exit
 STATE_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "ActRewardTrackerPOE2")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -76,16 +77,19 @@ PASSIVE_ZONES = {
 PASSIVE_RE = re.compile(r"^\S+ \S+ \d+ \w+ \[INFO Client \d+\] : You have received \d+ Passive Skill Points?\.\s*$")
 
 
-NEW_CHAR_ZONE = "The Riverbank"  # first zone of every new character; nothing sends you back there
+NEW_CHAR_ZONE = "The Riverbank"  # first zone of every new character
+NEXT_TO_NEW_CHAR_ZONE = {"Clearfell Encampment", NEW_CHAR_ZONE}  # walking back / respawning there is not a new char
 
 # 1.0 doesn't log stat rewards, so these infer them: (reward index, zone you must be in or None, regex).
-# NPC lines are anchored to "[INFO Client N] Name:" so player chat (prefixed #/$/@/%/&) can't match.
+# NPC lines are anchored to "[INFO Client N] Name:" so party/global/trade chat (prefixed #/$/@/%/&) can't match.
+# Known limit: local chat has no prefix, so a player named exactly "Hinekora"/"Elwynian"/"BlackJaw" saying the
+# NPC's line could tick that one reward. Low impact (a checkbox), accepted.
 # shortcut: "entered zone X" rules assume you did the step that zone needs/serves; untick if you skipped it.
 NPC = r"\[INFO Client \d+\] "
 EVIDENCE = [
     (0, "Clearfell", NPC + r"Beira of the Rotten Pack: "),
     (2, "Freythorn", NPC + r"The King in the Mists: We will meet again"),
-    (7, None, r"Set Source \[The Titan Grotto\]"),  # relic altar opens the Grotto
+    (7, None, NPC + r"\[SCENE\] Set Source \[The Titan Grotto\]"),  # relic altar opens the Grotto
     (7, None, NPC + r"Successfully allocated passive skill id: QuestFlagRewardPassiveMedallion"),  # charm choice
     (13, "Jiquani's Machinarium", NPC + r"(?i:blackjaw)[^:]*: "),
     (14, "The Azak Bog", NPC + r"Ignagduk, the Bog Witch: "),
@@ -133,18 +137,35 @@ def next_reward(done, zone, visited):
     return next((i for want in ("missed", "up") for i, sec in enumerate(secs) if sec == want), None)
 
 
+def on_screen(pos):
+    """Saved "+x+y", or the default if it's off every monitor (e.g. a monitor was unplugged)."""
+    try:
+        import ctypes
+        m = ctypes.windll.user32.GetSystemMetrics  # virtual screen = all monitors together
+        x, y = (int(v) for v in re.fullmatch(r"\+(-?\d+)\+(-?\d+)", pos).groups())
+        if m(76) <= x < m(76) + m(78) - 50 and m(77) <= y < m(77) + m(79) - 20:
+            return pos
+    except (AttributeError, ValueError, OSError):
+        pass
+    return "+20+120"
+
+
 def load_state():
     try:
-        with open(STATE, encoding="utf-8") as f:
-            return json.load(f)
+        with open(STATE, encoding="utf-8-sig") as f:
+            state = json.load(f)
     except (OSError, ValueError):
         return {}
+    if not isinstance(state, dict) or not isinstance(state.get("done", {}), dict):
+        return {}  # unreadable save: start fresh, the log replay rebuilds progress
+    return state
 
 
 def save_state(state):
     os.makedirs(STATE_DIR, exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as f:
+    with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(state, f)
+    os.replace(STATE + ".tmp", STATE)  # atomic: a crash mid-save can't corrupt the file
 
 
 class Overlay:
@@ -155,7 +176,7 @@ class Overlay:
         root.overrideredirect(True)
         root.attributes("-topmost", True, "-alpha", 0.85)
         root.configure(bg="#111")
-        root.geometry(state.get("pos", "+20+120"))
+        root.geometry(on_screen(state.get("pos", "+20+120")))
 
         # yellow "do this here" line, shown above the zone bar only in a zone with a reward left
         self.alert = tk.Label(root, text="", fg="#111", bg="#fc3", font=("Segoe UI", 9), padx=4,
@@ -210,14 +231,19 @@ class Overlay:
         self.poll()
 
     def read_new(self, live):
+        if os.path.getsize(self.f.name) < self.f.tell():  # log was cleared: start over from its beginning
+            self.f.seek(0)
         lines = self.f.readlines()
-        zone = self.zone if live else None
+        if lines and not lines[-1].endswith(b"\n"):  # game is mid-write: leave the partial line for next time
+            self.f.seek(-len(lines.pop()), os.SEEK_CUR)
+        # replay starts from the zone you were in when the offset was saved, so a reward right after isn't lost
+        zone = self.zone if live else self.state.get("zone")
         asc = set(self.state.get("asc", []))
         for raw in lines:
             line = raw.decode("utf-8", "replace")
             z = parse_zone(line)
             if z:
-                if z == NEW_CHAR_ZONE and zone != NEW_CHAR_ZONE:  # new character: start a fresh list
+                if z == NEW_CHAR_ZONE and zone not in NEXT_TO_NEW_CHAR_ZONE:  # new character: fresh list
                     asc.clear()
                     self.visited.clear()
                     for v in self.vars:
@@ -235,13 +261,18 @@ class Overlay:
                     self.vars[i].set(True)
         self.state["asc"] = sorted(asc)
         self.state["visited"] = sorted(self.visited)
+        self.state["zone"] = zone
         if lines:
             self.state["offset"] = self.f.tell()
             save_state(self.state)
 
     def poll(self):
-        self.read_new(live=True)
-        self.root.after(500, self.poll)
+        try:
+            self.read_new(live=True)
+        except OSError:
+            pass  # log briefly unavailable (game restarting): try again next tick
+        finally:
+            self.root.after(500, self.poll)
 
     def show(self, beep):
         self.zone_lbl.config(text=f"Zone: {self.zone or '?'}")
@@ -346,7 +377,47 @@ def selftest():
     assert left_zone_rewards("Clearfell", "The Grelwood") == []
     assert next_reward({}, "Clearfell", {"Clearfell"}) == 1  # Beira is "here", so next is the Crowbell
     assert next_reward({str(i): True for i in range(28)}, "x", set()) is None
+    assert parse_zone("2026/12/17 10:00:00 1 a [INFO Client 4] #Troll: [SCENE] Set Source [The Riverbank]") is None
+    assert parse_zone("2026/12/17 10:00:00 1 a [INFO Client 4] #Troll: You have entered The Riverbank.") is None
+    assert rewards_in_line(p + "#x: [SCENE] Set Source [The Titan Grotto]", "The Titan Grotto", {}, a) == []
+    assert on_screen("+20+120") == "+20+120" and on_screen("+99999+99999") == "+20+120" and on_screen("junk") == "+20+120"
     print("selftest ok")
+
+
+LOG_TAIL = os.path.join("Path of Exile 2", "logs", "Client.txt")
+
+
+def steam_library_logs():
+    """Client.txt in every Steam library listed in Steam's libraryfolders.vdf."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            steam = winreg.QueryValueEx(k, "SteamPath")[0]
+        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            libs = re.findall(r'"path"\s+"([^"]+)"', f.read())
+    except OSError:
+        return
+    for lib in libs:
+        p = os.path.join(lib.replace("\\\\", "\\"), "steamapps", "common", LOG_TAIL)
+        if os.path.isfile(p):
+            yield p
+
+
+def search_drives(max_depth=5):
+    """Last resort before asking: look for ...\\Path of Exile 2\\logs\\Client.txt on every drive, a few folders deep."""
+    skip = {"windows", "$recycle.bin", "system volume information", "programdata", "appdata", "node_modules"}
+    for d in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        root = f"{d}:\\"
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, _ in os.walk(root):
+            if os.path.basename(dirpath) == "Path of Exile 2" and os.path.isfile(os.path.join(dirpath, "logs", "Client.txt")):
+                return os.path.join(dirpath, "logs", "Client.txt")
+            if dirpath.count(os.sep) >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [n for n in dirnames if n.lower() not in skip]
+    return None
 
 
 if __name__ == "__main__":
@@ -356,11 +427,17 @@ if __name__ == "__main__":
     state = load_state()
     root = tk.Tk()
     path = next((p for p in sys.argv[1:] + [state.get("log", "")] + LOG_GUESSES if p and os.path.isfile(p)), None)
+    path = path or next(steam_library_logs(), None) or search_drives()
     if not path:
         path = filedialog.askopenfilename(title="Pick Path of Exile 2\\logs\\Client.txt",
                                           filetypes=[("Client.txt", "Client.txt"), ("All", "*.*")])
         if not path:
             sys.exit("No Client.txt picked.")
     state["log"] = path
-    Overlay(root, path, state)
+    try:
+        Overlay(root, path, state)
+    except OSError as e:
+        from tkinter import messagebox
+        messagebox.showerror("Act Reward Tracker POE2", f"Can't read the game log:\n{path}\n\n{e}")
+        sys.exit(1)
     root.mainloop()
