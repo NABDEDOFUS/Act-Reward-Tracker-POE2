@@ -1,4 +1,4 @@
-﻿# Act Reward Tracker POE2
+# Act Reward Tracker POE2
 
 A small always-on-top overlay for **Path of Exile 2 (1.0)** that tracks the campaign's permanent rewards (passive points, Spirit, resistances, life/mana, charm slot, Ascendancy trials) across Acts 1–6, and tells you where to go next.
 
