@@ -43,6 +43,6 @@ python poe2_overlay.py --selftest       # checks
 ```
 
 Build the exe: `pip install pyinstaller` then
-`pyinstaller --onefile --noconsole --name "Act Reward Tracker POE2" poe2_overlay.py`
+`pyinstaller --onefile --noconsole --icon icon.ico --name "Act Reward Tracker POE2" poe2_overlay.py`
 
 Reward list and locations are from community 1.0 campaign guides and may contain mistakes.
